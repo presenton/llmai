@@ -1,0 +1,62 @@
+name: Refresh model metadata
+
+on:
+  schedule:
+    # Weekly, Monday 03:00 UTC.
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-model-metadata
+  cancel-in-progress: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Refresh llmai/data/models.json from models.dev
+        run: |
+          uv run --frozen python - <<'PY'
+          from llmai.models import list_models, load_model_data, refresh_model_data
+
+          path = refresh_model_data()
+          data = load_model_data()
+          models = list_models()
+          print(
+              f"Refreshed {path}: {len(data)} providers, {len(models)} models"
+          )
+          PY
+
+      - name: Run model metadata tests
+        run: uv run --frozen python -m unittest tests.test_models -v
+
+      - name: Open or update pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/refresh-models-dev-data-auto
+          delete-branch: true
+          add-paths: llmai/data/models.json
+          commit-message: "chore: refresh models.dev model metadata"
+          title: "chore: refresh models.dev model metadata"
+          body: |
+            Automated weekly refresh of `llmai/data/models.json` from
+            https://models.dev/api.json via `llmai.models.refresh_model_data()`.
+
+            The bundled-data tests in `tests/test_models.py` passed on the
+            refreshed snapshot. Merge, then include it in the next release.
