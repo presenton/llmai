@@ -4,9 +4,10 @@ import base64
 import json
 from logging import Logger
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
-from openai import Omit, OpenAI
+from openai import APIStatusError, Omit, OpenAI
 
 from llmai.shared.base import BaseClient
 from llmai.shared.configs import ChatGPTClientConfig
@@ -59,6 +60,49 @@ from llmai.shared.tools import (
 )
 
 CHATGPT_DEFAULT_INSTRUCTIONS = "Follow the prompt"
+
+# The Codex ``/models`` catalog treats ``client_version`` as a Codex CLI version
+# and hides models whose ``minimal_client_version`` is newer, so ask as the
+# newest client first. "0.0.0" (a frozen legacy subset) is the fallback for a
+# backend that rejects out-of-sequence versions. Omitting it is an HTTP 400.
+CHATGPT_MODELS_CLIENT_VERSIONS = ("99.0.0", "0.0.0")
+
+
+def chatgpt_listed_model_ids(payload: Any) -> list[str]:
+    """Model slugs a ChatGPT account may pick, in the catalog's priority order.
+
+    Parses the Codex ``{"models": [...]}`` catalog and keeps entries whose
+    ``visibility`` is ``"list"`` (hidden entries are internal or superseded).
+    """
+
+    entries = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(entries, list):
+        return []
+
+    ranked: list[tuple[float, int, str]] = []
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            continue
+        slug = entry.get("slug")
+        if not isinstance(slug, str) or not slug.strip():
+            continue
+        if entry.get("visibility", "list") != "list":
+            continue
+        priority = entry.get("priority")
+        rank = (
+            float(priority)
+            if isinstance(priority, (int, float)) and not isinstance(priority, bool)
+            else float("inf")
+        )
+        ranked.append((rank, index, slug.strip()))
+
+    result: list[str] = []
+    seen: set[str] = set()
+    for _, _, slug in sorted(ranked):
+        if slug not in seen:
+            seen.add(slug)
+            result.append(slug)
+    return result
 
 
 class ChatGPTClient(BaseClient):
@@ -945,6 +989,29 @@ class ChatGPTClient(BaseClient):
             )
         except Exception as exc:
             raise_llm_error(exc, provider=self.PROVIDER_NAME)
+
+    def list_available_models(self) -> list[str]:
+        """List the models the signed-in ChatGPT account can use with Codex."""
+
+        last_error: Exception | None = None
+        for client_version in CHATGPT_MODELS_CLIENT_VERSIONS:
+            try:
+                payload = self._client.get(
+                    "/models",
+                    cast_to=object,
+                    options={"params": {"client_version": client_version}},
+                )
+            except APIStatusError as exc:
+                last_error = exc
+                continue
+            except Exception as exc:
+                raise_llm_error(exc, provider=self.PROVIDER_NAME)
+            model_ids = chatgpt_listed_model_ids(payload)
+            if model_ids:
+                return model_ids
+        if last_error is not None:
+            raise_llm_error(last_error, provider=self.PROVIDER_NAME)
+        return []
 
     def _resolve_access_token(self, access_token: str | None) -> str:
         resolved_access_token = _strip_or_none(access_token)

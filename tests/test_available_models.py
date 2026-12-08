@@ -7,10 +7,19 @@ import httpx
 import openai
 
 from llmai.anthropic.client import AnthropicClient
-from llmai.async_clients import AsyncAnthropicClient, AsyncOpenAIClient
+from llmai.async_clients import (
+    AsyncAnthropicClient,
+    AsyncChatGPTClient,
+    AsyncOpenAIClient,
+)
+from llmai.chatgpt.client import ChatGPTClient, chatgpt_listed_model_ids
 from llmai.google.client import GoogleClient
 from llmai.openai.client import OpenAIClient
-from llmai.shared.configs import AnthropicClientConfig, OpenAIClientConfig
+from llmai.shared.configs import (
+    AnthropicClientConfig,
+    ChatGPTClientConfig,
+    OpenAIClientConfig,
+)
 from llmai.shared.base import AsyncBaseClient, BaseClient
 from llmai.shared.errors import (
     LLMAuthenticationError,
@@ -404,6 +413,126 @@ class TogetherModelListingTests(unittest.TestCase):
             self._client().list_available_models()
 
         self.assertEqual(raised.exception.status_code, 502)
+
+
+def _chatgpt_catalog(*entries):
+    return {"models": list(entries)}
+
+
+def _chatgpt_status_error(status_code):
+    request = httpx.Request("GET", "https://chatgpt.com/backend-api/codex/models")
+    error_cls = {
+        400: openai.BadRequestError,
+        401: openai.AuthenticationError,
+    }.get(status_code, openai.APIStatusError)
+    return error_cls(
+        f"HTTP {status_code}",
+        response=httpx.Response(status_code, request=request),
+        body=None,
+    )
+
+
+class ChatGPTModelListingTests(unittest.IsolatedAsyncioTestCase):
+    CATALOG = _chatgpt_catalog(
+        {"slug": "gpt-hidden", "visibility": "hide", "priority": 1},
+        {"slug": "gpt-b", "visibility": "list", "priority": 3},
+        {"slug": "gpt-a", "visibility": "list", "priority": 2},
+        {"slug": "gpt-unranked", "visibility": "list"},
+        {"slug": "gpt-a", "visibility": "list", "priority": 9},
+        {"visibility": "list", "priority": 0},
+        "not-an-entry",
+    )
+
+    def _sync_client(self, get):
+        with patch("llmai.chatgpt.client.OpenAI") as openai_cls:
+            openai_cls.return_value.get = get
+            client = ChatGPTClient(
+                config=ChatGPTClientConfig(access_token="token", account_id="acct")
+            )
+        return client
+
+    def test_catalog_keeps_listed_models_in_priority_order(self):
+        self.assertEqual(
+            chatgpt_listed_model_ids(self.CATALOG),
+            ["gpt-a", "gpt-b", "gpt-unranked"],
+        )
+        self.assertEqual(chatgpt_listed_model_ids({"data": []}), [])
+        self.assertEqual(chatgpt_listed_model_ids(None), [])
+
+    def test_sync_listing_asks_as_the_newest_codex_client(self):
+        get = Mock(return_value=self.CATALOG)
+        client = self._sync_client(get)
+
+        self.assertEqual(
+            client.list_available_models(), ["gpt-a", "gpt-b", "gpt-unranked"]
+        )
+        get.assert_called_once_with(
+            "/models",
+            cast_to=object,
+            options={"params": {"client_version": "99.0.0"}},
+        )
+
+    def test_sync_listing_falls_back_to_the_legacy_client_version(self):
+        get = Mock(
+            side_effect=[
+                _chatgpt_status_error(400),
+                _chatgpt_catalog({"slug": "gpt-legacy", "visibility": "list"}),
+            ]
+        )
+        client = self._sync_client(get)
+
+        self.assertEqual(client.list_available_models(), ["gpt-legacy"])
+        self.assertEqual(
+            [call.kwargs["options"]["params"]["client_version"] for call in get.call_args_list],
+            ["99.0.0", "0.0.0"],
+        )
+
+    def test_sync_listing_falls_back_when_the_newest_catalog_is_empty(self):
+        get = Mock(
+            side_effect=[
+                _chatgpt_catalog(),
+                _chatgpt_catalog({"slug": "gpt-legacy", "visibility": "list"}),
+            ]
+        )
+        self.assertEqual(
+            self._sync_client(get).list_available_models(), ["gpt-legacy"]
+        )
+
+    def test_sync_listing_normalizes_auth_errors(self):
+        get = Mock(side_effect=_chatgpt_status_error(401))
+        client = self._sync_client(get)
+
+        with self.assertRaises(LLMAuthenticationError) as raised:
+            client.list_available_models()
+        self.assertEqual(raised.exception.provider, "chatgpt")
+        self.assertEqual(get.call_count, 2)
+
+    async def test_async_listing_uses_the_async_provider_client(self):
+        provider_client = SimpleNamespace(
+            get=AsyncMock(return_value=self.CATALOG),
+            close=AsyncMock(),
+        )
+        with (
+            patch("llmai.chatgpt.client.OpenAI"),
+            patch(
+                "llmai.chatgpt.async_client.AsyncOpenAI",
+                return_value=provider_client,
+            ),
+        ):
+            client = AsyncChatGPTClient(
+                config=ChatGPTClientConfig(access_token="token", account_id="acct")
+            )
+
+        self.assertEqual(
+            await client.alist_available_models(),
+            ["gpt-a", "gpt-b", "gpt-unranked"],
+        )
+        provider_client.get.assert_awaited_once_with(
+            "/models",
+            cast_to=object,
+            options={"params": {"client_version": "99.0.0"}},
+        )
+        await client.aclose()
 
 
 class HTTPXErrorNormalizationTests(unittest.TestCase):

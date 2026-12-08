@@ -314,7 +314,9 @@ Synchronous applications can call `list_available_models(config=...)`.
 Configured provider clients also expose `list_available_models()`, and async
 clients expose `await alist_available_models()`. OpenAI, Anthropic, Google,
 DeepSeek, OpenRouter, Cerebras, Fireworks, Together AI, LM Studio, and LiteLLM
-use live provider APIs. An `OpenAIClientConfig` with a custom `base_url` also
+use live provider APIs. ChatGPT sign-in (`ChatGPTClientConfig`) lists the
+models the account can use with Codex, in the catalog's priority order. An
+`OpenAIClientConfig` with a custom `base_url` also
 supports OpenAI-compatible services such as Ollama and vLLM.
 
 Failures use the same normalized `LLMAuthenticationError`,
