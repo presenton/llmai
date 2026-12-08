@@ -325,17 +325,51 @@ def _validate_model_data(data: object) -> None:
                 raise TypeError(f"Model {provider_key}:{model_key} must be an object")
 
 
+def _retain_removed_models(
+    fresh: dict[str, Any],
+    previous: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep models (and providers) that models.dev dropped since ``previous``.
+
+    models.dev deletes retired or renamed models, but applications keep using
+    saved model IDs. Losing their metadata silently degrades lookups such as
+    context windows and reasoning support, so a refresh only adds and updates.
+    """
+
+    merged = dict(fresh)
+    for provider_key, previous_provider in previous.items():
+        if not isinstance(previous_provider, dict):
+            continue
+        previous_models = previous_provider.get("models")
+        if not isinstance(previous_models, dict):
+            continue
+        fresh_provider = merged.get(provider_key)
+        if fresh_provider is None:
+            merged[provider_key] = previous_provider
+            continue
+        models = dict(fresh_provider["models"])
+        for model_key, model_data in previous_models.items():
+            models.setdefault(model_key, model_data)
+        merged[provider_key] = {**fresh_provider, "models": models}
+    return merged
+
+
 def refresh_model_data(
     *,
     destination: str | os.PathLike[str] | None = None,
     url: str = MODELS_DEV_API_URL,
     timeout: float = 60.0,
+    retain_removed: bool = True,
 ) -> Path:
     """Download, validate, and atomically replace the local model JSON.
 
     ``destination`` defaults to the package's bundled ``models.json``. A custom
     destination can be queried by passing it as ``data_path`` to the lookup
     functions.
+
+    With ``retain_removed`` (the default), models and providers that exist in
+    the current file but are no longer listed by models.dev are kept, so
+    refreshing never drops metadata for model IDs that are still in use.
     """
 
     request = Request(
@@ -355,7 +389,23 @@ def refresh_model_data(
     _validate_model_data(data)
 
     path = _data_path(destination).resolve()
+    if retain_removed and path.exists():
+        try:
+            previous = json.loads(path.read_bytes())
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            previous = None
+        if isinstance(previous, dict):
+            data = _retain_removed_models(data, previous)
+            payload = json.dumps(
+                data, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        # NamedTemporaryFile is always 0600; keep the replaced file's mode so a
+        # refreshed bundled file stays readable by other users/processes.
+        mode = path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o644
     temporary_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -365,6 +415,7 @@ def refresh_model_data(
             temporary.write(payload)
             temporary.flush()
             os.fsync(temporary.fileno())
+        os.chmod(temporary_name, mode)
         os.replace(temporary_name, path)
         temporary_name = None
     finally:
