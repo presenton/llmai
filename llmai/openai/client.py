@@ -52,8 +52,12 @@ from llmai.shared.messages import (
     content_from_text,
     content_has_images,
     normalize_content_parts,
+    text_from_provider_content,
 )
-from llmai.shared.model_listing import model_ids
+from llmai.shared.model_listing import (
+    model_ids,
+    openai_compatible_model_ids_from_response,
+)
 from llmai.shared.reasoning import ReasoningConfig, ReasoningEffort
 from llmai.shared.response_formats import (
     JSONObjectResponse,
@@ -226,7 +230,17 @@ class OpenAIClient(BaseClient):
 
     def list_available_models(self) -> list[str]:
         try:
-            return model_ids(self._client.models.list())
+            models = self._client.models
+            raw_list = getattr(getattr(models, "with_raw_response", None), "list", None)
+            if not callable(raw_list):
+                return model_ids(models.list())
+            # Parse the raw body: OpenAI-compatible servers (LM Studio, LiteLLM,
+            # Ollama, proxies) return shapes the SDK page model cannot parse.
+            return openai_compatible_model_ids_from_response(
+                raw_list().http_response,
+                provider=self.PROVIDER_NAME,
+                provider_label=self.PROVIDER_LABEL,
+            )
         except Exception as exc:
             raise_llm_error(exc, provider=self.PROVIDER_NAME)
 
@@ -235,7 +249,7 @@ class OpenAIClient(BaseClient):
         message: ChatCompletionMessage,
     ) -> AssistantMessage:
         return AssistantMessage(
-            content=content_from_text(message.content),
+            content=content_from_text(text_from_provider_content(message.content)),
             thinking=self._chat_completion_message_to_thinking_items(message) or None,
             tool_calls=[
                 AssistantToolCall(
@@ -1200,8 +1214,9 @@ class OpenAIClient(BaseClient):
                         yield stream_chunk
                     yield ResponseStreamThinkingChunk(chunk=thinking_delta)
 
-                if delta.content:
-                    content += delta.content
+                content_delta = text_from_provider_content(delta.content)
+                if content_delta:
+                    content += content_delta
                     current_chunk_type, current_tool, stream_chunks = (
                         self._transition_stream_chunk(
                             current_chunk_type=current_chunk_type,
@@ -1212,7 +1227,7 @@ class OpenAIClient(BaseClient):
                     for stream_chunk in stream_chunks:
                         yield stream_chunk
                     yield ResponseStreamContentChunk(
-                        chunk=delta.content,
+                        chunk=content_delta,
                     )
 
                 if not delta.tool_calls:

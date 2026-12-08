@@ -21,6 +21,7 @@ from llmai.shared.messages import (
     AssistantToolCall,
     Message,
     content_from_text,
+    text_from_provider_content,
 )
 from llmai.shared.responses import (
     ResponseContent,
@@ -223,8 +224,9 @@ class AsyncDeepSeekClient(AsyncOpenAICompatibleClient):
                         yield stream_chunk
                     yield ResponseStreamThinkingChunk(chunk=reasoning_delta)
 
-                if delta.content:
-                    content += delta.content
+                content_delta = text_from_provider_content(delta.content)
+                if content_delta:
+                    content += content_delta
                     if response_schema_tool_name is None:
                         current_chunk_type, current_tool, stream_chunks = (
                             parser._transition_stream_chunk(
@@ -235,7 +237,7 @@ class AsyncDeepSeekClient(AsyncOpenAICompatibleClient):
                         )
                         for stream_chunk in stream_chunks:
                             yield stream_chunk
-                        yield ResponseStreamContentChunk(chunk=delta.content)
+                        yield ResponseStreamContentChunk(chunk=content_delta)
 
                 if not delta.tool_calls:
                     continue

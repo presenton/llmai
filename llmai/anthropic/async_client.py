@@ -8,7 +8,6 @@ from time import perf_counter
 from typing import Any
 
 from anthropic import AsyncAnthropic
-from anthropic import Omit as AnthropicOmit
 
 from llmai.anthropic.client import AnthropicClient
 from llmai.openai.async_client import create_async_provider_client
@@ -110,7 +109,7 @@ class AsyncAnthropicClient(AsyncBaseClient):
                         reasoning_effort
                     ),
                     max_tokens=max_tokens or 8000,
-                    temperature=temperature or AnthropicOmit(),
+                    **parser._get_anthropic_temperature_kwargs(temperature),
                     extra_body=extra_body,
                 )
             except Exception as exc:
@@ -140,7 +139,7 @@ class AsyncAnthropicClient(AsyncBaseClient):
                         reasoning_effort
                     ),
                     max_tokens=max_tokens or 8000,
-                    temperature=temperature or AnthropicOmit(),
+                    **parser._get_anthropic_temperature_kwargs(temperature),
                     extra_body=extra_body,
                 )
             duration_seconds = perf_counter() - start_time
@@ -266,7 +265,7 @@ class AsyncAnthropicClient(AsyncBaseClient):
                                 reasoning_effort
                             ),
                             max_tokens=max_tokens or 8000,
-                            temperature=temperature or AnthropicOmit(),
+                            **parser._get_anthropic_temperature_kwargs(temperature),
                             extra_body=extra_body,
                         )
                     )
@@ -300,7 +299,7 @@ class AsyncAnthropicClient(AsyncBaseClient):
                                 reasoning_effort
                             ),
                             max_tokens=max_tokens or 8000,
-                            temperature=temperature or AnthropicOmit(),
+                            **parser._get_anthropic_temperature_kwargs(temperature),
                             extra_body=extra_body,
                         )
                     )

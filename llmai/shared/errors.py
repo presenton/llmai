@@ -410,7 +410,8 @@ def _error_message(error: Exception, *, default: str = "Request failed.") -> str
     if isinstance(response, httpx.Response):
         try:
             response_message = _payload_error_message(response.json())
-        except ValueError:
+        except (ValueError, httpx.StreamError):
+            # StreamError covers streamed responses whose body was never read.
             response_message = None
         if response_message:
             return response_message
@@ -446,6 +447,10 @@ def _httpx_response_error_message(response: httpx.Response) -> str:
     message: str | None = None
     try:
         message = _payload_error_message(response.json())
+    except httpx.StreamError:
+        # The body of a streamed response that was never read (or was already
+        # consumed) cannot be inspected; fall back to the status line below.
+        message = None
     except ValueError:
         content_type = response.headers.get("content-type", "")
         if content_type.startswith("text/plain"):

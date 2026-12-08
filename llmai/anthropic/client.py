@@ -167,6 +167,21 @@ class AnthropicClient(BaseClient):
 
         return parsed if isinstance(parsed, dict) else {}
 
+    def _get_anthropic_temperature_kwargs(
+        self,
+        temperature: float | None,
+    ) -> dict[str, float]:
+        """Only send ``temperature`` when set (``0.0`` is a valid value).
+
+        Some Anthropic SDK releases do not accept ``temperature`` (not even as
+        ``Omit``) on ``messages.create``/``messages.stream``, so an unset value
+        must not be passed at all.
+        """
+
+        if temperature is None:
+            return {}
+        return {"temperature": temperature}
+
     def _get_anthropic_thinking_or_omit(
         self,
         reasoning_effort: ReasoningEffort | None,
@@ -666,7 +681,7 @@ class AnthropicClient(BaseClient):
                         reasoning_effort
                     ),
                     max_tokens=max_tokens or 8000,
-                    temperature=temperature or Omit(),
+                    **self._get_anthropic_temperature_kwargs(temperature),
                     extra_body=extra_body,
                 )
             except Exception as exc:
@@ -693,7 +708,7 @@ class AnthropicClient(BaseClient):
                         reasoning_effort
                     ),
                     max_tokens=max_tokens or 8000,
-                    temperature=temperature or Omit(),
+                    **self._get_anthropic_temperature_kwargs(temperature),
                     extra_body=extra_body,
                 )
             duration_seconds = perf_counter() - start_time
@@ -809,7 +824,7 @@ class AnthropicClient(BaseClient):
                                 reasoning_effort
                             ),
                             max_tokens=max_tokens or 8000,
-                            temperature=temperature or Omit(),
+                            **self._get_anthropic_temperature_kwargs(temperature),
                             extra_body=extra_body,
                         )
                     )
@@ -843,7 +858,7 @@ class AnthropicClient(BaseClient):
                                 reasoning_effort
                             ),
                             max_tokens=max_tokens or 8000,
-                            temperature=temperature or Omit(),
+                            **self._get_anthropic_temperature_kwargs(temperature),
                             extra_body=extra_body,
                         )
                     )

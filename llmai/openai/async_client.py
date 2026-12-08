@@ -20,8 +20,12 @@ from llmai.shared.messages import (
     AssistantToolCall,
     Message,
     content_from_text,
+    text_from_provider_content,
 )
-from llmai.shared.model_listing import amodel_ids
+from llmai.shared.model_listing import (
+    amodel_ids,
+    openai_compatible_model_ids_from_response,
+)
 from llmai.shared.responses import (
     ResponseContent,
     ResponseStreamCompletionChunk,
@@ -98,18 +102,32 @@ class AsyncOpenAICompatibleClient(AsyncBaseClient):
 
     async def alist_available_models(self) -> list[str]:
         self._ensure_open()
+        parser = self._parser
         models = getattr(self._provider_client, "models", None)
+        raw_list = getattr(getattr(models, "with_raw_response", None), "list", None)
         list_models = getattr(models, "list", None)
-        if not callable(list_models):
+        if not callable(raw_list) and not callable(list_models):
             return await super().alist_available_models()
 
         try:
-            result = list_models()
-            if inspect.isawaitable(result):
-                result = await result
-            return await amodel_ids(result)
+            if not callable(raw_list):
+                result = list_models()
+                if inspect.isawaitable(result):
+                    result = await result
+                return await amodel_ids(result)
+
+            # Parse the raw body: OpenAI-compatible servers (LM Studio, LiteLLM,
+            # Ollama, proxies) return shapes the SDK page model cannot parse.
+            raw_response = raw_list()
+            if inspect.isawaitable(raw_response):
+                raw_response = await raw_response
+            return openai_compatible_model_ids_from_response(
+                raw_response.http_response,
+                provider=parser.PROVIDER_NAME,
+                provider_label=parser.PROVIDER_LABEL,
+            )
         except Exception as exc:
-            raise_llm_error(exc, provider=self._parser.PROVIDER_NAME)
+            raise_llm_error(exc, provider=parser.PROVIDER_NAME)
 
     async def _agenerate_once(self, **kwargs: Any) -> ResponseContent:
         if self._parser._api_type == OpenAIApiType.RESPONSES:
@@ -266,8 +284,9 @@ class AsyncOpenAICompatibleClient(AsyncBaseClient):
                         yield stream_chunk
                     yield ResponseStreamThinkingChunk(chunk=thinking_delta)
 
-                if delta.content:
-                    content += delta.content
+                content_delta = text_from_provider_content(delta.content)
+                if content_delta:
+                    content += content_delta
                     current_chunk_type, current_tool, stream_chunks = (
                         parser._transition_stream_chunk(
                             current_chunk_type=current_chunk_type,
@@ -277,7 +296,7 @@ class AsyncOpenAICompatibleClient(AsyncBaseClient):
                     )
                     for stream_chunk in stream_chunks:
                         yield stream_chunk
-                    yield ResponseStreamContentChunk(chunk=delta.content)
+                    yield ResponseStreamContentChunk(chunk=content_delta)
 
                 if not delta.tool_calls:
                     continue
