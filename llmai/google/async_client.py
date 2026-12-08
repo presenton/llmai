@@ -10,7 +10,10 @@ from typing import Any
 from google.genai.types import GenerateContentConfig
 
 from llmai.google.client import GoogleClient
-from llmai.shared.async_utils import close_async_resource, resolve_async_result
+from llmai.shared.async_utils import (
+    close_async_generator_chain,
+    resolve_async_result,
+)
 from llmai.shared.base import AsyncBaseClient
 from llmai.shared.configs import GoogleClientConfig
 from llmai.shared.errors import LLMError, raise_llm_error
@@ -429,7 +432,10 @@ class AsyncGoogleCompatibleClient(AsyncBaseClient):
         except Exception as exc:
             raise_llm_error(exc, provider=parser.PROVIDER_NAME)
         finally:
-            await close_async_resource(response)
+            # google-genai releases the HTTP connection in its innermost
+            # stream generator, which closing the outer stream does not reach
+            # when iteration stops early; close the nested chain too.
+            await close_async_generator_chain(response)
 
 
 class AsyncGoogleClient(AsyncGoogleCompatibleClient):

@@ -25,6 +25,7 @@ from llmai.shared.messages import (
     Message,
     content_from_text,
     flatten_thinking_content,
+    text_from_provider_content,
 )
 from llmai.shared.reasoning import ReasoningConfig, ReasoningEffort
 from llmai.shared.response_formats import (
@@ -481,8 +482,9 @@ class DeepSeekClient(OpenAIClient):
 
                     yield ResponseStreamThinkingChunk(chunk=reasoning_delta)
 
-                if delta.content:
-                    content += delta.content
+                content_delta = text_from_provider_content(delta.content)
+                if content_delta:
+                    content += content_delta
                     if response_schema_tool_name is None:
                         current_chunk_type, current_tool, stream_chunks = (
                             self._transition_stream_chunk(
@@ -493,7 +495,7 @@ class DeepSeekClient(OpenAIClient):
                         )
                         for stream_chunk in stream_chunks:
                             yield stream_chunk
-                        yield ResponseStreamContentChunk(chunk=delta.content)
+                        yield ResponseStreamContentChunk(chunk=content_delta)
 
                 if not delta.tool_calls:
                     continue

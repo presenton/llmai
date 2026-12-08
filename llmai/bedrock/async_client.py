@@ -126,7 +126,15 @@ class AsyncBedrockClient(AsyncBaseClient):
                     content=request.body,
                 )
             )
-            response.raise_for_status()
+            try:
+                response.raise_for_status()
+            except httpx.HTTPStatusError:
+                # Read the error body before raising: a streamed response's
+                # content is otherwise unavailable to error normalization
+                # (``httpx.ResponseNotRead``), which would hide the provider's
+                # message and break the structured-output fallback check.
+                await response.aread()
+                raise
             return stack, response
         except BaseException:
             await stack.aclose()

@@ -120,7 +120,11 @@ class ModelListingHelpersTests(unittest.TestCase):
             openai_compatible_model_ids([{"name": "model-b"}]),
             ["model-b"],
         )
-        self.assertIsNone(openai_compatible_model_ids({"models": []}))
+        self.assertEqual(
+            openai_compatible_model_ids({"models": [{"name": "model-c"}]}),
+            ["model-c"],
+        )
+        self.assertIsNone(openai_compatible_model_ids({"result": []}))
 
     def test_async_model_ids_prefers_the_native_async_iterator(self):
         page = FakeAsyncModelsPage(
@@ -389,7 +393,7 @@ class TogetherModelListingTests(unittest.TestCase):
         )
 
     def test_together_rejects_malformed_success_payloads(self):
-        fake_http = FakeHTTPClient(response(200, {"models": []}))
+        fake_http = FakeHTTPClient(response(200, {"result": []}))
         with (
             patch(
                 "llmai.togetherai.client.httpx.Client",

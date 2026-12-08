@@ -68,6 +68,45 @@ def content_from_text(text: str | None) -> AssistantContent:
     return [TextContentPart(text=text)]
 
 
+_PROVIDER_TEXT_PART_TYPES = frozenset({"text", "output_text"})
+
+
+def text_from_provider_content(content: Any) -> str | None:
+    """Return the text carried by a provider ``content`` value.
+
+    OpenAI-compatible chat completions normally send ``message.content`` and
+    ``delta.content`` as strings, but some backends (LiteLLM proxies, Mistral,
+    and other OpenAI-compatible servers) send a list of typed content parts
+    such as ``[{"type": "text", "text": "..."}]``. Text parts (``text`` /
+    ``output_text``) are concatenated in order, given either as dicts or as
+    objects with attributes; any other part type is ignored. Returns ``None``
+    when the value carries no text.
+    """
+
+    if content is None:
+        return None
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, (list, tuple)):
+        return None
+
+    texts: list[str] = []
+    for part in content:
+        if isinstance(part, str):
+            texts.append(part)
+            continue
+        if isinstance(part, dict):
+            part_type = part.get("type")
+            text = part.get("text")
+        else:
+            part_type = getattr(part, "type", None)
+            text = getattr(part, "text", None)
+        if part_type in _PROVIDER_TEXT_PART_TYPES and isinstance(text, str):
+            texts.append(text)
+
+    return "".join(texts) if texts else None
+
+
 def content_has_images(content: AssistantContent) -> bool:
     return any(
         isinstance(part, ImageContentPart) for part in normalize_content_parts(content)

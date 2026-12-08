@@ -491,7 +491,7 @@ wheels = [
 
 [[package]]
 name = "llmai"
-version = "0.3.14"
+version = "0.3.15"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
@@ -503,11 +503,11 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=0.79.0" },
+    { name = "anthropic", specifier = ">=0.79.0,<1" },
     { name = "boto3", specifier = ">=1.42.89" },
-    { name = "google-genai", specifier = ">=1.62.0" },
+    { name = "google-genai", specifier = ">=1.62.0,<3" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "openai", specifier = ">=2.18.0" },
+    { name = "openai", specifier = ">=2.18.0,<3" },
 ]
 
 [[package]]
