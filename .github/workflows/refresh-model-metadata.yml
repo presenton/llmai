@@ -49,6 +49,10 @@ jobs:
       - name: Open or update pull request
         uses: peter-evans/create-pull-request@v7
         with:
+          # GITHUB_TOKEN can only open PRs when "Allow GitHub Actions to create
+          # and approve pull requests" is enabled; otherwise set this secret to
+          # a fine-grained PAT or GitHub App token (contents + pull requests).
+          token: ${{ secrets.MODEL_METADATA_REFRESH_TOKEN || github.token }}
           branch: chore/refresh-models-dev-data-auto
           delete-branch: true
           add-paths: llmai/data/models.json
