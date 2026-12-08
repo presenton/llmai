@@ -177,13 +177,62 @@ class ModelMetadataTests(unittest.TestCase):
         }
         payload = json.dumps(refreshed).encode()
         with patch("llmai.models.urlopen", return_value=FakeResponse(payload)):
-            result = refresh_model_data(destination=self.data_path)
+            result = refresh_model_data(
+                destination=self.data_path, retain_removed=False
+            )
 
         self.assertEqual(result, self.data_path.resolve())
         self.assertEqual(load_model_data(self.data_path), refreshed)
         self.assertEqual(
             get_context_window("new-model", data_path=self.data_path), 1_000_000
         )
+
+    def test_refresh_keeps_models_and_providers_dropped_upstream(self):
+        refreshed = json.loads(json.dumps(FIXTURE))
+        dropped_model = next(iter(refreshed["alpha"]["models"]))
+        updated_model = next(
+            key for key in refreshed["alpha"]["models"] if key != dropped_model
+        )
+        del refreshed["alpha"]["models"][dropped_model]
+        del refreshed["beta"]
+        refreshed["alpha"]["models"][updated_model]["name"] = "Updated upstream"
+        refreshed["gamma"] = {
+            "id": "gamma",
+            "name": "Gamma",
+            "models": {"g-1": {"id": "g-1", "name": "G1", "limit": {"context": 9}}},
+        }
+        payload = json.dumps(refreshed).encode()
+        with patch("llmai.models.urlopen", return_value=FakeResponse(payload)):
+            refresh_model_data(destination=self.data_path)
+
+        data = load_model_data(self.data_path)
+        # Dropped model and dropped provider are kept from the previous file.
+        self.assertEqual(
+            data["alpha"]["models"][dropped_model],
+            FIXTURE["alpha"]["models"][dropped_model],
+        )
+        self.assertEqual(data["beta"], FIXTURE["beta"])
+        # Upstream updates and additions win.
+        self.assertEqual(
+            data["alpha"]["models"][updated_model]["name"], "Updated upstream"
+        )
+        self.assertEqual(get_context_window("g-1", data_path=self.data_path), 9)
+
+    def test_refresh_preserves_file_permissions(self):
+        self.data_path.chmod(0o644)
+        payload = json.dumps(FIXTURE).encode()
+        with patch("llmai.models.urlopen", return_value=FakeResponse(payload)):
+            refresh_model_data(destination=self.data_path)
+
+        self.assertEqual(self.data_path.stat().st_mode & 0o777, 0o644)
+
+    def test_refresh_creates_new_file_world_readable(self):
+        destination = Path(self.temporary_directory.name) / "nested" / "models.json"
+        payload = json.dumps(FIXTURE).encode()
+        with patch("llmai.models.urlopen", return_value=FakeResponse(payload)):
+            refresh_model_data(destination=destination)
+
+        self.assertEqual(destination.stat().st_mode & 0o777, 0o644)
 
     def test_refresh_keeps_existing_file_when_payload_is_invalid(self):
         original = self.data_path.read_bytes()
