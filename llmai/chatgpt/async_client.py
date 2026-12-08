@@ -4,9 +4,13 @@ from collections.abc import AsyncIterator
 from logging import Logger
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 
-from llmai.chatgpt.client import ChatGPTClient
+from llmai.chatgpt.client import (
+    CHATGPT_MODELS_CLIENT_VERSIONS,
+    ChatGPTClient,
+    chatgpt_listed_model_ids,
+)
 from llmai.openai.async_client import (
     aiter_openai_responses_stream,
     create_async_provider_client,
@@ -14,7 +18,7 @@ from llmai.openai.async_client import (
 from llmai.shared.async_utils import close_sync_provider_client
 from llmai.shared.base import AsyncBaseClient
 from llmai.shared.configs import ChatGPTClientConfig
-from llmai.shared.errors import LLMError
+from llmai.shared.errors import LLMError, raise_llm_error
 from llmai.shared.messages import Message
 from llmai.shared.responses import ResponseContent, ResponseStreamEvent
 
@@ -52,6 +56,30 @@ class AsyncChatGPTClient(AsyncBaseClient):
     @property
     def _parser(self) -> ChatGPTClient:
         return self._sync_client
+
+    async def alist_available_models(self) -> list[str]:
+        """List the models the signed-in ChatGPT account can use with Codex."""
+
+        self._ensure_open()
+        last_error: Exception | None = None
+        for client_version in CHATGPT_MODELS_CLIENT_VERSIONS:
+            try:
+                payload = await self._provider_client.get(
+                    "/models",
+                    cast_to=object,
+                    options={"params": {"client_version": client_version}},
+                )
+            except APIStatusError as exc:
+                last_error = exc
+                continue
+            except Exception as exc:
+                raise_llm_error(exc, provider=self._parser.PROVIDER_NAME)
+            model_ids = chatgpt_listed_model_ids(payload)
+            if model_ids:
+                return model_ids
+        if last_error is not None:
+            raise_llm_error(last_error, provider=self._parser.PROVIDER_NAME)
+        return []
 
     async def _agenerate_once(self, **kwargs: Any) -> ResponseContent:
         completion_chunk = None
